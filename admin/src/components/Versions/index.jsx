@@ -10,6 +10,7 @@ import {
 import { Clock, Eye } from "@strapi/icons";
 import _ from "lodash";
 import { useNavigate, useLocation } from "react-router-dom";
+import { useTheme } from "styled-components";
 import {
   unstable_useContentManagerContext as useContentManagerContext,
   useFetchClient,
@@ -23,6 +24,7 @@ const Versions = ({ isSidePanel = false }) => {
   const location = useLocation();
   const { get, post } = useFetchClient();
   const context = useContentManagerContext();
+  const theme = useTheme();
 
   let loggedInAuthor = "Admin";
   try {
@@ -277,11 +279,11 @@ const Versions = ({ isSidePanel = false }) => {
                     <Box marginTop={3} style={{ width: "100%", overflowX: "auto" }}>
                       <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", textAlign: "left" }}>
                         <thead>
-                          <tr style={{ borderBottom: "1px solid #eaeaef" }}>
-                            <th style={{ width: "8%", padding: "10px 12px", fontSize: "12px", color: "#666687" }}>#</th>
-                            <th style={{ width: "36%", padding: "10px 12px", fontSize: "12px", color: "#666687" }}>Date</th>
-                            <th style={{ width: "26%", padding: "10px 12px", fontSize: "12px", color: "#666687" }}>Author</th>
-                            <th style={{ width: "30%", padding: "10px 12px", fontSize: "12px", color: "#666687", textAlign: "right" }}>Manage</th>
+                          <tr style={{ borderBottom: `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}` }}>
+                            <th style={{ width: "8%", padding: "10px 12px", fontSize: "12px", color: theme?.colors?.neutral600 || "#8e8ea9" }}>#</th>
+                            <th style={{ width: "36%", padding: "10px 12px", fontSize: "12px", color: theme?.colors?.neutral600 || "#8e8ea9" }}>Date</th>
+                            <th style={{ width: "26%", padding: "10px 12px", fontSize: "12px", color: theme?.colors?.neutral600 || "#8e8ea9" }}>Author</th>
+                            <th style={{ width: "30%", padding: "10px 12px", fontSize: "12px", color: theme?.colors?.neutral600 || "#8e8ea9", textAlign: "right" }}>Manage</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -298,17 +300,17 @@ const Versions = ({ isSidePanel = false }) => {
                               <tr
                                 key={rev.id || rev.versionNumber}
                                 style={{
-                                  borderBottom: "1px solid #f6f6f9",
+                                  borderBottom: `1px solid ${theme?.colors?.neutral150 || "#f6f6f9"}`,
                                   height: "44px",
                                 }}
                               >
-                                <td style={{ padding: "8px 12px", fontSize: "13px", color: "#4945ff" }}>
+                                <td style={{ padding: "8px 12px", fontSize: "13px", fontWeight: "600", color: theme?.colors?.neutral800 || "#32324d" }}>
                                   {rev.versionNumber}
                                 </td>
-                                <td style={{ padding: "8px 12px", fontSize: "13px", color: "#4945ff" }}>
+                                <td style={{ padding: "8px 12px", fontSize: "13px", color: theme?.colors?.neutral600 || "#8e8ea9" }}>
                                   {formattedDate}
                                 </td>
-                                <td style={{ padding: "8px 12px", fontSize: "13px", color: "#4945ff" }}>
+                                <td style={{ padding: "8px 12px", fontSize: "13px", color: theme?.colors?.neutral800 || "#32324d" }}>
                                   {rev.author}
                                 </td>
                                 <td style={{ padding: "8px 12px", textAlign: "right" }}>
@@ -327,12 +329,11 @@ const Versions = ({ isSidePanel = false }) => {
                                     </Button>
                                     {isCurrent ? (
                                       <Badge
+                                        variant="success"
+                                        size="M"
                                         style={{
-                                          backgroundColor: "#eafbe7",
-                                          color: "#277c22",
                                           borderRadius: "12px",
                                           padding: "4px 12px",
-                                          border: "1px solid #c0ebd0",
                                           fontWeight: "600",
                                         }}
                                       >
@@ -346,9 +347,6 @@ const Versions = ({ isSidePanel = false }) => {
                                         disabled={Boolean(revertingId)}
                                         onClick={() => handleRevertToRevision(rev)}
                                         style={{
-                                          backgroundColor: "#ffffff",
-                                          border: "1px solid #4945ff",
-                                          color: "#4945ff",
                                           padding: "2px 12px",
                                           fontSize: "12px",
                                           fontWeight: "600",

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useTheme } from "styled-components";
 import {
   Box,
   Button,
@@ -29,17 +30,17 @@ const SYSTEM_KEYS = new Set([
   "isCurrent",
 ]);
 
-const renderPrimitiveValue = (val) => {
+const renderPrimitiveValue = (val, theme) => {
   if (val === null || val === undefined || val === "") {
     return (
-      <Typography variant="omega" style={{ color: "#8e8ea9", fontStyle: "italic" }}>
+      <Typography variant="omega" textColor="neutral500" style={{ fontStyle: "italic" }}>
         (empty)
       </Typography>
     );
   }
   if (typeof val === "boolean") {
     return (
-      <Badge style={{ backgroundColor: val ? "#eafbe7" : "#fee2e2", color: val ? "#277c22" : "#b91c1c" }}>
+      <Badge variant={val ? "success" : "danger"}>
         {val ? "true" : "false"}
       </Badge>
     );
@@ -57,7 +58,7 @@ const renderPrimitiveValue = (val) => {
 const isMediaObject = (obj) =>
   obj && typeof obj === "object" && (obj.url || obj.mime || obj.hash);
 
-const renderMediaValue = (media) => {
+const renderMediaValue = (media, theme) => {
   const name = media.name || media.hash || "Media";
   const url = media.url;
   return (
@@ -66,25 +67,31 @@ const renderMediaValue = (media) => {
         <img
           src={url.startsWith("http") ? url : `${window?.location?.origin || ""}${url}`}
           alt={name}
-          style={{ width: "32px", height: "32px", objectFit: "cover", borderRadius: "4px", border: "1px solid #eaeaef" }}
+          style={{
+            width: "32px",
+            height: "32px",
+            objectFit: "cover",
+            borderRadius: "4px",
+            border: `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}`,
+          }}
           onError={(e) => { e.currentTarget.style.display = "none"; }}
         />
       )}
-      <Badge style={{ backgroundColor: "#f0f0ff", color: "#4945ff" }}>
+      <Badge variant="secondary">
         {name}
       </Badge>
     </Flex>
   );
 };
 
-const renderNestedObject = (obj, depth = 0) => {
-  if (!obj || typeof obj !== "object") return renderPrimitiveValue(obj);
-  if (isMediaObject(obj)) return renderMediaValue(obj);
+const renderNestedObject = (obj, depth = 0, theme) => {
+  if (!obj || typeof obj !== "object") return renderPrimitiveValue(obj, theme);
+  if (isMediaObject(obj)) return renderMediaValue(obj, theme);
 
   if (Array.isArray(obj)) {
     if (obj.length === 0) {
       return (
-        <Typography variant="pi" style={{ color: "#8e8ea9", fontStyle: "italic" }}>
+        <Typography variant="pi" textColor="neutral500" style={{ fontStyle: "italic" }}>
           (empty list)
         </Typography>
       );
@@ -94,10 +101,10 @@ const renderNestedObject = (obj, depth = 0) => {
       <Flex direction="column" gap={2} alignItems="stretch" style={{ width: "100%" }}>
         {obj.map((item, idx) => {
           if (!item || typeof item !== "object") {
-            return <Box key={idx}>{renderPrimitiveValue(item)}</Box>;
+            return <Box key={idx}>{renderPrimitiveValue(item, theme)}</Box>;
           }
           if (isMediaObject(item)) {
-            return <Box key={idx}>{renderMediaValue(item)}</Box>;
+            return <Box key={idx}>{renderMediaValue(item, theme)}</Box>;
           }
           const compName = item.__component;
           const cleanEntries = Object.entries(item).filter(
@@ -109,35 +116,35 @@ const renderNestedObject = (obj, depth = 0) => {
               key={item.id || idx}
               padding={2}
               style={{
-                backgroundColor: "#fdfdfd",
-                border: "1px solid #eaeaef",
+                backgroundColor: theme?.colors?.neutral100 || "#f6f6f9",
+                border: `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}`,
                 borderRadius: "6px",
                 width: "100%",
               }}
             >
               {compName && (
                 <Box marginBottom={cleanEntries.length > 0 ? 2 : 0}>
-                  <Badge style={{ backgroundColor: "#e0e1fb", color: "#4945ff", fontWeight: "600" }}>
+                  <Badge variant="primary" style={{ fontWeight: "600" }}>
                     {compName}
                   </Badge>
                 </Box>
               )}
               {cleanEntries.length === 0 ? (
-                <Typography variant="pi" style={{ color: "#8e8ea9", fontStyle: "italic" }}>
+                <Typography variant="pi" textColor="neutral500" style={{ fontStyle: "italic" }}>
                   (no extra fields)
                 </Typography>
               ) : (
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
                   <tbody>
                     {cleanEntries.map(([k, v]) => (
-                      <tr key={k} style={{ borderBottom: "1px solid #f6f6f9" }}>
-                        <td style={{ padding: "4px 8px", color: "#666687", fontWeight: "600", width: "35%", verticalAlign: "top" }}>
+                      <tr key={k} style={{ borderBottom: `1px solid ${theme?.colors?.neutral150 || "#f6f6f9"}` }}>
+                        <td style={{ padding: "4px 8px", color: theme?.colors?.neutral600 || "#8e8ea9", fontWeight: "600", width: "35%", verticalAlign: "top" }}>
                           {k}
                         </td>
                         <td style={{ padding: "4px 8px", verticalAlign: "top" }}>
                           {typeof v === "object" && v !== null && depth < 3
-                            ? renderNestedObject(v, depth + 1)
-                            : renderPrimitiveValue(v)}
+                            ? renderNestedObject(v, depth + 1, theme)
+                            : renderPrimitiveValue(v, theme)}
                         </td>
                       </tr>
                     ))}
@@ -157,7 +164,7 @@ const renderNestedObject = (obj, depth = 0) => {
   );
   if (cleanEntries.length === 0) {
     return (
-      <Typography variant="pi" style={{ color: "#8e8ea9", fontStyle: "italic" }}>
+      <Typography variant="pi" textColor="neutral500" style={{ fontStyle: "italic" }}>
         (empty)
       </Typography>
     );
@@ -167,8 +174,8 @@ const renderNestedObject = (obj, depth = 0) => {
     <Box
       padding={2}
       style={{
-        backgroundColor: "#fdfdfd",
-        border: "1px solid #eaeaef",
+        backgroundColor: theme?.colors?.neutral100 || "#f6f6f9",
+        border: `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}`,
         borderRadius: "6px",
         width: "100%",
       }}
@@ -176,14 +183,14 @@ const renderNestedObject = (obj, depth = 0) => {
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
         <tbody>
           {cleanEntries.map(([k, v]) => (
-            <tr key={k} style={{ borderBottom: "1px solid #f6f6f9" }}>
-              <td style={{ padding: "4px 8px", color: "#666687", fontWeight: "600", width: "35%", verticalAlign: "top" }}>
+            <tr key={k} style={{ borderBottom: `1px solid ${theme?.colors?.neutral150 || "#f6f6f9"}` }}>
+              <td style={{ padding: "4px 8px", color: theme?.colors?.neutral600 || "#8e8ea9", fontWeight: "600", width: "35%", verticalAlign: "top" }}>
                 {k}
               </td>
               <td style={{ padding: "4px 8px", verticalAlign: "top" }}>
                 {typeof v === "object" && v !== null && depth < 3
-                  ? renderNestedObject(v, depth + 1)
-                  : renderPrimitiveValue(v)}
+                  ? renderNestedObject(v, depth + 1, theme)
+                  : renderPrimitiveValue(v, theme)}
               </td>
             </tr>
           ))}
@@ -193,8 +200,8 @@ const renderNestedObject = (obj, depth = 0) => {
   );
 };
 
-const renderComplexValue = (val) => {
-  return renderNestedObject(val, 0);
+const renderComplexValue = (val, theme) => {
+  return renderNestedObject(val, 0, theme);
 };
 
 const RevisionPreviewModal = ({
@@ -202,6 +209,7 @@ const RevisionPreviewModal = ({
   onClose,
   revision,
 }) => {
+  const theme = useTheme();
   const [activeTab, setActiveTab] = useState("structured");
   const [copied, setCopied] = useState(false);
 
@@ -255,11 +263,11 @@ const RevisionPreviewModal = ({
               </Typography>
             </Flex>
             {revision.isCurrent ? (
-              <Badge style={{ backgroundColor: "#eafbe7", color: "#277c22", borderRadius: "12px" }}>
+              <Badge variant="success" size="M" style={{ borderRadius: "12px", fontWeight: "600" }}>
                 CURRENT
               </Badge>
             ) : (
-              <Badge style={{ backgroundColor: "#f0f0ff", color: "#4945ff", borderRadius: "12px" }}>
+              <Badge variant="secondary" size="M" style={{ borderRadius: "12px" }}>
                 Historic Snapshot
               </Badge>
             )}
@@ -271,12 +279,11 @@ const RevisionPreviewModal = ({
             {/* Metadata Bar */}
             <Box
               padding={3}
-              background="neutral100"
               hasRadius
               style={{
-                backgroundColor: "#f6f6f9",
+                backgroundColor: theme?.colors?.neutral100 || "#f6f6f9",
                 borderRadius: "6px",
-                border: "1px solid #eaeaef",
+                border: `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}`,
               }}
             >
               <Flex justifyContent="space-between" alignItems="center" wrap="wrap" gap={2}>
@@ -329,8 +336,9 @@ const RevisionPreviewModal = ({
                 style={{
                   maxHeight: "440px",
                   overflowY: "auto",
-                  border: "1px solid #eaeaef",
+                  border: `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}`,
                   borderRadius: "6px",
+                  backgroundColor: theme?.colors?.neutral0 || "#ffffff",
                 }}
               >
                 {allEntries.length === 0 ? (
@@ -340,11 +348,16 @@ const RevisionPreviewModal = ({
                 ) : (
                   <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed" }}>
                     <thead>
-                      <tr style={{ borderBottom: "1px solid #eaeaef", backgroundColor: "#fbfbfb" }}>
-                        <th style={{ width: "30%", padding: "10px 14px", fontSize: "12px", color: "#666687", textAlign: "left" }}>
+                      <tr
+                        style={{
+                          borderBottom: `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}`,
+                          backgroundColor: theme?.colors?.neutral100 || "#f6f6f9",
+                        }}
+                      >
+                        <th style={{ width: "30%", padding: "10px 14px", fontSize: "12px", color: theme?.colors?.neutral600 || "#8e8ea9", textAlign: "left" }}>
                           Field
                         </th>
-                        <th style={{ width: "70%", padding: "10px 14px", fontSize: "12px", color: "#666687", textAlign: "left" }}>
+                        <th style={{ width: "70%", padding: "10px 14px", fontSize: "12px", color: theme?.colors?.neutral600 || "#8e8ea9", textAlign: "left" }}>
                           Value in this Revision
                         </th>
                       </tr>
@@ -352,12 +365,15 @@ const RevisionPreviewModal = ({
                     <tbody>
                       {allEntries.map(([key, val], idx) => {
                         const isComplex = typeof val === "object" && val !== null;
+                        const rowBg = idx % 2 === 0
+                          ? (theme?.colors?.neutral0 || "#ffffff")
+                          : (theme?.colors?.neutral100 || "#f6f6f9");
                         return (
                           <tr
                             key={key}
                             style={{
-                              borderBottom: idx === allEntries.length - 1 ? "none" : "1px solid #f0f0f5",
-                              backgroundColor: idx % 2 === 0 ? "#ffffff" : "#fdfdfd",
+                              borderBottom: idx === allEntries.length - 1 ? "none" : `1px solid ${theme?.colors?.neutral150 || "#eaeaef"}`,
+                              backgroundColor: rowBg,
                             }}
                           >
                             <td
@@ -366,13 +382,13 @@ const RevisionPreviewModal = ({
                                 verticalAlign: isComplex ? "top" : "middle",
                                 fontWeight: "600",
                                 fontSize: "13px",
-                                color: "#32324d",
+                                color: theme?.colors?.neutral800 || "#32324d",
                               }}
                             >
                               {key}
                             </td>
                             <td style={{ padding: "10px 14px", verticalAlign: "top" }}>
-                              {isComplex ? renderComplexValue(val) : renderPrimitiveValue(val)}
+                              {isComplex ? renderComplexValue(val, theme) : renderPrimitiveValue(val, theme)}
                             </td>
                           </tr>
                         );
@@ -387,8 +403,9 @@ const RevisionPreviewModal = ({
                 style={{
                   maxHeight: "440px",
                   overflowY: "auto",
-                  backgroundColor: "#212134",
-                  color: "#dcdce4",
+                  backgroundColor: theme?.colors?.neutral900 || "#181826",
+                  color: theme?.colors?.neutral100 || "#dcdce4",
+                  border: `1px solid ${theme?.colors?.neutral150 || "#32324d"}`,
                   borderRadius: "6px",
                   fontFamily: "monospace",
                   fontSize: "12px",
