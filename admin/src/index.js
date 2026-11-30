@@ -21,7 +21,9 @@ const name = pluginPkg.strapi.name;
 
 export default {
   register(app) {
-    app.addMiddlewares(middlewares);
+    if (typeof app.addMiddlewares === "function") {
+      app.addMiddlewares(middlewares);
+    }
 
     app.registerPlugin({
       id: pluginId,
