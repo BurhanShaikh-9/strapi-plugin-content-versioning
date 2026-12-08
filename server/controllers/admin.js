@@ -1,7 +1,7 @@
 "use strict";
 
 const { v4: uuid } = require("uuid");
-const { getService, buildDeepPopulate } = require("../utils");
+const { getService, buildDeepPopulate, sanitizeComponentIdsForEntity } = require("../utils");
 const { pick, uniqBy } = require("lodash");
 
 module.exports = {
@@ -62,6 +62,7 @@ module.exports = {
     );
 
     const updateData = pick(data, updatableKeys);
+    await sanitizeComponentIdsForEntity(strapi, slug, id, updateData);
 
     const updatedVersion = await strapi.documents(slug).update({
       documentId: id,

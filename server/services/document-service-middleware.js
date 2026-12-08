@@ -1,7 +1,7 @@
 "use strict";
 
 const { v4: uuid } = require("uuid");
-const { getService, buildDeepPopulate } = require("../utils");
+const { getService, buildDeepPopulate, sanitizeComponentIdsForEntity } = require("../utils");
 const _ = require("lodash");
 
 module.exports = ({ strapi }) => {
@@ -102,6 +102,13 @@ module.exports = ({ strapi }) => {
             }
             if (context.params.data) {
               context.params.data.vuid = recordVuid;
+              await sanitizeComponentIdsForEntity(
+                strapi,
+                context.uid,
+                currentRecord.documentId || docId,
+                context.params.data,
+                context.params
+              );
             }
           }
         }
@@ -130,6 +137,13 @@ module.exports = ({ strapi }) => {
 
           if (context.params.data) {
             context.params.data.vuid = recordVuid;
+            await sanitizeComponentIdsForEntity(
+              strapi,
+              context.uid,
+              currentRecord.documentId || docId,
+              context.params.data,
+              context.params
+            );
           }
 
           // Check if this document already has an active published record in the database

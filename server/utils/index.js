@@ -85,6 +85,109 @@ const buildDeepPopulate = (strapiInstance, modelUid, depth = 0) => {
   return pop;
 };
 
+const reconcileComponentTree = (strapiInstance, modelUid, incoming, existing) => {
+  if (!incoming || typeof incoming !== "object" || !modelUid) return;
+  const model = strapiInstance.getModel(modelUid);
+  if (!model) return;
+
+  for (const [key, attr] of Object.entries(model.attributes || {})) {
+    if (!(key in incoming) || incoming[key] === undefined || incoming[key] === null) {
+      continue;
+    }
+
+    if (attr.type === "component") {
+      const compUid = attr.component;
+      const existingVal = existing ? existing[key] : null;
+
+      if (attr.repeatable || Array.isArray(incoming[key])) {
+        const existingList = Array.isArray(existingVal)
+          ? existingVal
+          : existingVal
+            ? [existingVal]
+            : [];
+        const incomingList = Array.isArray(incoming[key]) ? incoming[key] : [incoming[key]];
+
+        for (const item of incomingList) {
+          if (!item || typeof item !== "object") continue;
+          const hasId = item.id !== undefined && item.id !== null;
+          const matched = hasId
+            ? existingList.find((e) => e && String(e.id) === String(item.id))
+            : null;
+          if (!matched) {
+            delete item.id;
+            delete item._id;
+          }
+          reconcileComponentTree(strapiInstance, compUid, item, matched || null);
+        }
+      } else if (typeof incoming[key] === "object") {
+        const item = incoming[key];
+        const hasId = item.id !== undefined && item.id !== null;
+        const matched =
+          hasId && existingVal && typeof existingVal === "object" && String(existingVal.id) === String(item.id)
+            ? existingVal
+            : null;
+        if (!matched) {
+          delete item.id;
+          delete item._id;
+        }
+        reconcileComponentTree(strapiInstance, compUid, item, matched);
+      }
+    } else if (attr.type === "dynamiczone" && Array.isArray(incoming[key])) {
+      const existingList = Array.isArray(existing?.[key]) ? existing[key] : [];
+      for (const item of incoming[key]) {
+        if (!item || typeof item !== "object" || !item.__component) continue;
+        const hasId = item.id !== undefined && item.id !== null;
+        const matched = hasId
+          ? existingList.find(
+              (e) => e && e.__component === item.__component && String(e.id) === String(item.id)
+            )
+          : null;
+        if (!matched) {
+          delete item.id;
+          delete item._id;
+        }
+        reconcileComponentTree(strapiInstance, item.__component, item, matched || null);
+      }
+    }
+  }
+};
+
+const sanitizeComponentIdsForEntity = async (strapiInstance, uid, documentId, data, params = {}) => {
+  if (!data || typeof data !== "object" || !uid || !documentId) return data;
+
+  const status = params.status || "draft";
+  const locale = params.locale;
+  const populate = buildDeepPopulate(strapiInstance, uid);
+
+  let currentDoc = null;
+  try {
+    currentDoc = await strapiInstance.documents(uid).findOne({
+      documentId,
+      status,
+      ...(locale ? { locale } : {}),
+      populate,
+    });
+  } catch (e) {
+    // ignore and fallback
+  }
+
+  if (!currentDoc && status !== "published") {
+    try {
+      currentDoc = await strapiInstance.documents(uid).findOne({
+        documentId,
+        status: "published",
+        ...(locale ? { locale } : {}),
+        populate,
+      });
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  reconcileComponentTree(strapiInstance, uid, data, currentDoc);
+  return data;
+};
+
 module.exports = {
   getLatestValueByDB,
   getService,
@@ -92,4 +195,5 @@ module.exports = {
   getLatestRawQuery,
   isLocalizedContentType,
   buildDeepPopulate,
+  sanitizeComponentIdsForEntity,
 };
