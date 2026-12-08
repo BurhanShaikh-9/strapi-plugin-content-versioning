@@ -1,7 +1,13 @@
 "use strict";
 
 const { v4: uuid } = require("uuid");
-const { getService, buildDeepPopulate, sanitizeComponentIdsForEntity } = require("../utils");
+const {
+  getService,
+  buildDeepPopulate,
+  sanitizeComponentIdsForEntity,
+  SNAPSHOT_TABLE,
+  mapSnapshotRow,
+} = require("../utils");
 const { pick, uniqBy } = require("lodash");
 
 module.exports = {
@@ -151,6 +157,19 @@ module.exports = {
         return result;
       };
 
+      const fetchSnapshotsByVuid = async (vuid) => {
+        if (!vuid) return [];
+        const rows = await strapi.db
+          .connection(SNAPSHOT_TABLE)
+          .where({ content_type_uid: slug, vuid })
+          .orderBy([
+            { column: "created_at", order: "asc" },
+            { column: "id", order: "asc" },
+          ])
+          .select("*");
+        return (rows || []).map(mapSnapshotRow).filter(Boolean);
+      };
+
       // 1. Check if paramId matches a vuid directly
       let versions = await strapi.db.query(slug).findMany({
         where: { vuid: paramId },
@@ -159,7 +178,8 @@ module.exports = {
       });
 
       if (versions && versions.length > 0) {
-        return await formatVersionsList(versions);
+        const snapshots = await fetchSnapshotsByVuid(paramId);
+        return await formatVersionsList([...snapshots, ...versions]);
       }
 
       // 2. If no versions found by vuid, resolve entry by documentId or id
@@ -179,15 +199,17 @@ module.exports = {
           foundEntry.versionNumber = 1;
         }
 
-        // Search for all versions matching entryVuid
+        // Search for all active versions + dedicated snapshots matching entryVuid
         versions = await strapi.db.query(slug).findMany({
           where: { vuid: entryVuid },
           populate: ["createdBy", "updatedBy"],
           sort: [{ id: "desc" }],
         });
+        const snapshots = await fetchSnapshotsByVuid(entryVuid);
+        const combined = [...snapshots, ...(versions || [])];
 
-        if (versions && versions.length > 0) {
-          return await formatVersionsList(versions);
+        if (combined.length > 0) {
+          return await formatVersionsList(combined);
         }
 
         return [foundEntry];
@@ -209,8 +231,18 @@ module.exports = {
 
     try {
       let historicVersion = null;
-      // Safely query by documentId (only if versionId is a string and not purely digits to avoid pg type cast error)
-      if (typeof versionId === "string" && !/^\d+$/.test(versionId)) {
+      // 1. Check dedicated snapshots table first when numeric ID is provided
+      if (/^\d+$/.test(String(versionId))) {
+        const snapRow = await strapi.db
+          .connection(SNAPSHOT_TABLE)
+          .where({ content_type_uid: slug, id: Number(versionId) })
+          .first();
+        if (snapRow) {
+          historicVersion = mapSnapshotRow(snapRow);
+        }
+      }
+      // 2. Fallback to content-type table by documentId or id
+      if (!historicVersion && typeof versionId === "string" && !/^\d+$/.test(versionId)) {
         try {
           historicVersion = await strapi.db.query(slug).findOne({ where: { documentId: versionId } });
         } catch (e) {

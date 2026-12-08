@@ -188,7 +188,67 @@ const sanitizeComponentIdsForEntity = async (strapiInstance, uid, documentId, da
   return data;
 };
 
+const SNAPSHOT_TABLE = "content_versioning_snapshots";
+
+const safeJsonParse = (val) => {
+  if (!val) return null;
+  if (typeof val === "object") return val;
+  if (typeof val === "string") {
+    try {
+      return JSON.parse(val);
+    } catch (e) {
+      return null;
+    }
+  }
+  return null;
+};
+
+const ensureSnapshotsTable = async (strapiInstance) => {
+  const schema = strapiInstance.db.connection.schema;
+  const exists = await schema.hasTable(SNAPSHOT_TABLE);
+  if (!exists) {
+    await schema.createTable(SNAPSHOT_TABLE, (table) => {
+      table.increments("id").primary();
+      table.string("content_type_uid").notNullable().index();
+      table.string("document_id").nullable().index();
+      table.string("vuid").notNullable().index();
+      table.string("locale").nullable();
+      table.integer("version_number").notNullable().defaultTo(1);
+      table.string("version_comment").nullable();
+      table.text("version_data").nullable();
+      table.integer("created_by_id").nullable();
+      table.integer("updated_by_id").nullable();
+      table.string("created_at").nullable();
+      table.string("updated_at").nullable();
+    });
+  }
+};
+
+const mapSnapshotRow = (row) => {
+  if (!row) return null;
+  return {
+    id: row.id,
+    contentTypeUid: row.content_type_uid,
+    documentId: row.document_id,
+    vuid: row.vuid,
+    locale: row.locale,
+    versionNumber: Number(row.version_number || 1),
+    versionComment: row.version_comment,
+    versionData: safeJsonParse(row.version_data),
+    createdById: row.created_by_id,
+    updatedById: row.updated_by_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    isVisibleInListView: false,
+    isSnapshotRecord: true,
+  };
+};
+
 module.exports = {
+  SNAPSHOT_TABLE,
+  safeJsonParse,
+  ensureSnapshotsTable,
+  mapSnapshotRow,
   getLatestValueByDB,
   getService,
   getCoreStore,

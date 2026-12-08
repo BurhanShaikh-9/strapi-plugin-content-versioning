@@ -1,12 +1,13 @@
 "use strict";
 
 const _ = require("lodash");
-const { getService } = require("./utils");
+const { getService, SNAPSHOT_TABLE, ensureSnapshotsTable } = require("./utils");
 
 module.exports = async ({ strapi }) => {
   const { actions } = getService("permissions");
 
-  // Ensure DB schema (columns and relation tables) exists for all versioned content types
+  // Ensure dedicated snapshots table & DB schema exist for all versioned content types
+  await ensureSnapshotsTable(strapi);
   await ensureVersionedDBSchema(strapi);
 
   strapi.server.router.use(
@@ -85,6 +86,59 @@ const ensureVersionedDBSchema = async (strapi) => {
         .connection(collectionName)
         .whereNull("version_number")
         .update({ version_number: 1 });
+
+      // Migrate legacy snapshot rows (is_visible_in_list_view = false or document_id IS NULL) out of content-type table
+      const legacyRows = await strapi.db
+        .connection(collectionName)
+        .where(function () {
+          this.where("is_visible_in_list_view", false).orWhereNull("document_id");
+        })
+        .select("*");
+
+      if (legacyRows && legacyRows.length > 0) {
+        for (const row of legacyRows) {
+          if (row.vuid && row.version_data) {
+            const serialized =
+              typeof row.version_data === "string"
+                ? row.version_data
+                : JSON.stringify(row.version_data);
+            await strapi.db.connection(SNAPSHOT_TABLE).insert({
+              content_type_uid: model.uid,
+              document_id: row.document_id || null,
+              vuid: row.vuid,
+              locale: row.locale || null,
+              version_number: Number(row.version_number || 1),
+              version_comment: row.version_comment || null,
+              version_data: serialized,
+              created_by_id: row.created_by_id || null,
+              updated_by_id: row.updated_by_id || null,
+              created_at: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+              updated_at: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
+            });
+          }
+        }
+        await strapi.db
+          .connection(collectionName)
+          .where(function () {
+            this.where("is_visible_in_list_view", false).orWhereNull("document_id");
+          })
+          .del();
+      }
+
+      // Enforce single documentId on Single Types (clean up any stale duplicate document_ids)
+      if (model.kind === "singleType") {
+        const latestRow = await strapi.db
+          .connection(collectionName)
+          .whereNotNull("document_id")
+          .orderByRaw("published_at DESC NULLS LAST, updated_at DESC NULLS LAST, id DESC")
+          .first();
+        if (latestRow?.document_id) {
+          await strapi.db
+            .connection(collectionName)
+            .whereNot("document_id", latestRow.document_id)
+            .del();
+        }
+      }
 
       // 2. Ensure relation link tables exist (both _lnk and _links for compatibility)
       const linkTableNames = [

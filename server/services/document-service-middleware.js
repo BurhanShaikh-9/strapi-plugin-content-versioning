@@ -1,7 +1,12 @@
 "use strict";
 
 const { v4: uuid } = require("uuid");
-const { getService, buildDeepPopulate, sanitizeComponentIdsForEntity } = require("../utils");
+const {
+  getService,
+  buildDeepPopulate,
+  sanitizeComponentIdsForEntity,
+  SNAPSHOT_TABLE,
+} = require("../utils");
 const _ = require("lodash");
 
 module.exports = ({ strapi }) => {
@@ -74,9 +79,10 @@ module.exports = ({ strapi }) => {
               where: { vuid: target.vuid, isVisibleInListView: true },
             });
             if (remainingActive === 0) {
-              await strapi.db.query(context.uid).deleteMany({
-                where: { vuid: target.vuid, isVisibleInListView: false },
-              });
+              await strapi.db
+                .connection(SNAPSHOT_TABLE)
+                .where({ content_type_uid: context.uid, vuid: target.vuid })
+                .del();
             }
           } catch (delErr) {
             strapi.log.warn(`[content-versioning delete cleanup notice]: ${delErr.message}`);
@@ -237,104 +243,101 @@ module.exports = ({ strapi }) => {
           let nextVer = 1;
 
           if (!isInitialPublish) {
-            // Fetch existing historic snapshots for this vuid to determine snapshot version
-            const historicSnapshots = await strapi.db.query(context.uid).findMany({
-              where: { vuid: recordVuid, isVisibleInListView: false },
-            });
+            // Fetch existing historic snapshots for this vuid from dedicated snapshots table
+            const historicSnapshots = await strapi.db
+              .connection(SNAPSHOT_TABLE)
+              .where({ content_type_uid: context.uid, vuid: recordVuid })
+              .select("id", "version_number");
 
             const highestSnapshotNum =
-              _.max((historicSnapshots || []).map((s) => Number(s.versionNumber || 0))) || 0;
+              _.max((historicSnapshots || []).map((s) => Number(s.version_number || 0))) || 0;
             const currentActiveNum = Number(currentRecord.versionNumber || 1);
 
             const newSnapshotVer = Math.max(highestSnapshotNum + 1, currentActiveNum);
             nextVer = Math.min(newSnapshotVer + 1, 10);
 
-          // Create historic snapshot row for previous version
-          try {
-            let fullDocument = null;
+            // Create historic snapshot row in dedicated snapshots table (never inside content-type table)
             try {
-              const deepPop = buildDeepPopulate(strapi, context.uid);
-              fullDocument = await strapi.documents(context.uid).findOne({
-                documentId: currentRecord.documentId,
-                status: "published",
-                populate: deepPop,
-                ...(currentRecord.locale ? { locale: currentRecord.locale } : {}),
-              });
-            } catch (docErr) {
+              let fullDocument = null;
               try {
                 const deepPop = buildDeepPopulate(strapi, context.uid);
                 fullDocument = await strapi.documents(context.uid).findOne({
                   documentId: currentRecord.documentId,
-                  status: "draft",
+                  status: "published",
                   populate: deepPop,
                   ...(currentRecord.locale ? { locale: currentRecord.locale } : {}),
                 });
-              } catch (err2) {
-                fullDocument = currentRecord;
-              }
-            }
-
-            const snapshotData = {};
-            const attributes = model.attributes || {};
-            for (const key of Object.keys(attributes)) {
-              const attr = attributes[key];
-              if (attr.type !== "relation" && currentRecord[key] !== undefined && currentRecord[key] !== null) {
-                if (attr.unique === true && typeof currentRecord[key] === "string") {
-                  snapshotData[key] = `${currentRecord[key]}__ver_${newSnapshotVer}_${Date.now()}`;
-                } else {
-                  snapshotData[key] = currentRecord[key];
+              } catch (docErr) {
+                try {
+                  const deepPop = buildDeepPopulate(strapi, context.uid);
+                  fullDocument = await strapi.documents(context.uid).findOne({
+                    documentId: currentRecord.documentId,
+                    status: "draft",
+                    populate: deepPop,
+                    ...(currentRecord.locale ? { locale: currentRecord.locale } : {}),
+                  });
+                } catch (err2) {
+                  fullDocument = currentRecord;
                 }
               }
-            }
-            snapshotData.documentId = null;
-            snapshotData.publishedAt = null;
-            snapshotData.vuid = recordVuid;
-            snapshotData.versionNumber = newSnapshotVer;
-            snapshotData.isVisibleInListView = false;
-            snapshotData.versionData = fullDocument || currentRecord;
-            snapshotData.createdAt = new Date().toISOString();
-            snapshotData.updatedAt = new Date().toISOString();
 
-            await strapi.db.query(context.uid).create({
-              data: snapshotData,
-            });
+              const nowIso = new Date().toISOString();
+              await strapi.db.connection(SNAPSHOT_TABLE).insert({
+                content_type_uid: context.uid,
+                document_id: currentRecord.documentId || null,
+                vuid: recordVuid,
+                locale: currentRecord.locale || null,
+                version_number: newSnapshotVer,
+                version_comment: currentRecord.versionComment || null,
+                version_data: JSON.stringify(fullDocument || currentRecord),
+                created_by_id: currentRecord.createdBy?.id || null,
+                updated_by_id: currentRecord.updatedBy?.id || null,
+                created_at: nowIso,
+                updated_at: nowIso,
+              });
 
-            // Enforce maximum revisions limit (10 total: max 9 historic snapshots + 1 current active)
-            const MAX_HISTORIC_SNAPSHOTS = 9;
-            const allSnapshots = await strapi.db.query(context.uid).findMany({
-              where: { vuid: recordVuid, isVisibleInListView: false },
-              sort: [{ createdAt: "asc" }, { id: "asc" }],
-            });
+              // Enforce maximum revisions limit (10 total: max 9 historic snapshots + 1 current active)
+              const MAX_HISTORIC_SNAPSHOTS = 9;
+              const allSnapshots = await strapi.db
+                .connection(SNAPSHOT_TABLE)
+                .where({ content_type_uid: context.uid, vuid: recordVuid })
+                .orderBy([
+                  { column: "created_at", order: "asc" },
+                  { column: "id", order: "asc" },
+                ])
+                .select("id", "version_number");
 
-            if (allSnapshots && allSnapshots.length > MAX_HISTORIC_SNAPSHOTS) {
-              const toPurge = allSnapshots.slice(0, allSnapshots.length - MAX_HISTORIC_SNAPSHOTS);
-              for (const snap of toPurge) {
-                await strapi.db.query(context.uid).delete({
-                  where: { id: snap.id },
-                });
+              if (allSnapshots && allSnapshots.length > MAX_HISTORIC_SNAPSHOTS) {
+                const toPurgeIds = allSnapshots
+                  .slice(0, allSnapshots.length - MAX_HISTORIC_SNAPSHOTS)
+                  .map((s) => s.id);
+                await strapi.db.connection(SNAPSHOT_TABLE).whereIn("id", toPurgeIds).del();
               }
-            }
 
-            // Renumber remaining historic snapshots sequentially 1..9 in database
-            const remainingSnapshots = await strapi.db.query(context.uid).findMany({
-              where: { vuid: recordVuid, isVisibleInListView: false },
-              sort: [{ createdAt: "asc" }, { id: "asc" }],
-            });
+              // Renumber remaining historic snapshots sequentially 1..9
+              const remainingSnapshots = await strapi.db
+                .connection(SNAPSHOT_TABLE)
+                .where({ content_type_uid: context.uid, vuid: recordVuid })
+                .orderBy([
+                  { column: "created_at", order: "asc" },
+                  { column: "id", order: "asc" },
+                ])
+                .select("id", "version_number");
 
-            for (let i = 0; i < remainingSnapshots.length; i++) {
-              if (Number(remainingSnapshots[i].versionNumber) !== i + 1) {
-                await strapi.db.query(context.uid).update({
-                  where: { id: remainingSnapshots[i].id },
-                  data: { versionNumber: i + 1 },
-                });
+              for (let i = 0; i < remainingSnapshots.length; i++) {
+                if (Number(remainingSnapshots[i].version_number) !== i + 1) {
+                  await strapi.db
+                    .connection(SNAPSHOT_TABLE)
+                    .where({ id: remainingSnapshots[i].id })
+                    .update({ version_number: i + 1 });
+                }
               }
-            }
 
-            nextVer = Math.min(remainingSnapshots.length + 1, 10);
-          } catch (snapErr) {
-            strapi.log.warn(`[versioning snapshot notice]: ${snapErr.message}`);
+              nextVer = Math.min(remainingSnapshots.length + 1, 10);
+            } catch (snapErr) {
+              strapi.log.warn(`[versioning snapshot notice]: ${snapErr.message}`);
+            }
           }
-        }
 
           if (!context.params.data) {
             context.params.data = {};

@@ -1,6 +1,6 @@
 {
   "name": "@burhanshaikh/strapi-plugin-content-versioning",
-  "version": "1.4.9",
+  "version": "1.5.0",
   "description": "Content Versioning & Revision Control plugin for Strapi 5 with deep document preview and instant revert",
   "keywords": [
     "strapi",
