@@ -6,6 +6,7 @@ const {
   getService,
   getLatestRawQuery,
   isLocalizedContentType,
+  sanitizeComponentIdsForEntity,
 } = require("../utils");
 const { getLatestValueByDB } = require("../utils");
 
@@ -106,10 +107,28 @@ module.exports = {
 
     // remove old ids
     const newData = await createNewVersion(slug, data, model);
-    // Create Version
-    const result = await strapi.documents(slug).create({
-      data: newData,
-    });
+
+    // For Single Types, update the existing documentId instead of creating duplicate documentIds
+    let result;
+    if (model.kind === "singleType") {
+      const existingSingleDoc = await strapi.db.query(slug).findOne({
+        where: { documentId: { $notNull: true }, isVisibleInListView: true },
+        orderBy: { id: "desc" },
+      });
+      if (existingSingleDoc?.documentId) {
+        await sanitizeComponentIdsForEntity(strapi, slug, existingSingleDoc.documentId, newData);
+        result = await strapi.documents(slug).update({
+          documentId: existingSingleDoc.documentId,
+          data: newData,
+        });
+      }
+    }
+    if (!result) {
+      // Create Version
+      result = await strapi.documents(slug).create({
+        data: newData,
+      });
+    }
 
     // Relink all versions from other locales if result is The latest(published)!
     if (result.isVisibleInListView && isLocalized) {

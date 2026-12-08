@@ -235,6 +235,7 @@ module.exports = {
             where: {
               vuid: historicVersion.vuid,
               documentId: { $notNull: true },
+              isVisibleInListView: true,
             },
             orderBy: { id: "desc" },
           })) ||
@@ -371,6 +372,11 @@ module.exports = {
       restoreData.vuid = historicVersion.vuid;
       restoreData.isVisibleInListView = true;
 
+      await sanitizeComponentIdsForEntity(strapi, slug, targetDocumentId, restoreData, {
+        status: "draft",
+        ...(historicVersion.locale ? { locale: historicVersion.locale } : {}),
+      });
+
       let updated = null;
       try {
         updated = await strapi.documents(slug).update({
@@ -387,6 +393,7 @@ module.exports = {
           where: {
             vuid: historicVersion.vuid,
             publishedAt: null,
+            isVisibleInListView: true,
           },
         });
         if (draftRow) {
@@ -406,10 +413,10 @@ module.exports = {
         }
       }
 
-      // Synchronize draft metadata in DB
+      // Synchronize active draft/published metadata in DB
       try {
         await strapi.db.query(slug).updateMany({
-          where: { documentId: targetDocumentId },
+          where: { documentId: targetDocumentId, isVisibleInListView: true },
           data: {
             versionNumber: revertedVersionNum,
             vuid: historicVersion.vuid,

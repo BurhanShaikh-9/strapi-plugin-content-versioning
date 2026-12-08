@@ -5,6 +5,28 @@ const { getService, buildDeepPopulate, sanitizeComponentIdsForEntity } = require
 const _ = require("lodash");
 
 module.exports = ({ strapi }) => {
+  const findActiveRecord = async (uid, docId, populate = []) => {
+    if (!docId) return null;
+    return (
+      (await strapi.db.query(uid).findOne({
+        where: { documentId: docId, publishedAt: null, isVisibleInListView: true },
+        populate,
+      })) ||
+      (await strapi.db.query(uid).findOne({
+        where: { documentId: docId, isVisibleInListView: true },
+        populate,
+      })) ||
+      (await strapi.db.query(uid).findOne({
+        where: { documentId: docId },
+        populate,
+      })) ||
+      (await strapi.db.query(uid).findOne({
+        where: { id: docId },
+        populate,
+      }))
+    );
+  };
+
   return async (context, next) => {
     let nextCalled = false;
     const safeNext = async () => {
@@ -21,9 +43,41 @@ module.exports = ({ strapi }) => {
         return await safeNext();
       }
 
-      // Read operations pass through directly
-      if (context.action === "findMany" || context.action === "findPage" || context.action === "findOne") {
+      // Filter read operations so historic snapshots (isVisibleInListView: false) never leak into CM or API reads
+      if (["findMany", "findPage", "findOne", "findFirst", "count"].includes(context.action)) {
+        if (!context.params?._includeSnapshots) {
+          const existingFilters = context.params?.filters;
+          const visibilityFilter = { isVisibleInListView: { $ne: false } };
+          context.params = {
+            ...context.params,
+            filters: existingFilters
+              ? { $and: [existingFilters, visibilityFilter] }
+              : visibilityFilter,
+          };
+        }
         return await safeNext();
+      }
+
+      // Clean up orphaned historic snapshots when a document is deleted
+      if (context.action === "delete") {
+        const docId = context.params?.documentId || context.params?.id || context.params?.where?.documentId;
+        const target = await findActiveRecord(context.uid, docId);
+        const result = await safeNext();
+        if (target?.vuid) {
+          try {
+            const remainingActive = await strapi.db.query(context.uid).count({
+              where: { vuid: target.vuid, isVisibleInListView: true },
+            });
+            if (remainingActive === 0) {
+              await strapi.db.query(context.uid).deleteMany({
+                where: { vuid: target.vuid, isVisibleInListView: false },
+              });
+            }
+          } catch (delErr) {
+            strapi.log.warn(`[content-versioning delete cleanup notice]: ${delErr.message}`);
+          }
+        }
+        return result;
       }
 
       // Intercept clone operation to give the duplicated document its own fresh vuid & version 1
@@ -80,16 +134,31 @@ module.exports = ({ strapi }) => {
             data.isVisibleInListView = true;
           }
         }
-        return await safeNext();
+        const result = await safeNext();
+        if (model.kind === "singleType") {
+          const createdDocId = result?.documentId || result?.entries?.[0]?.documentId;
+          if (createdDocId) {
+            try {
+              await strapi.db.query(context.uid).updateMany({
+                where: {
+                  documentId: { $ne: createdDocId },
+                  isVisibleInListView: true,
+                },
+                data: { isVisibleInListView: false, publishedAt: null },
+              });
+            } catch (stErr) {
+              strapi.log.warn(`[content-versioning singleType sync notice]: ${stErr.message}`);
+            }
+          }
+        }
+        return result;
       }
 
       // For update operations: ensure vuid is assigned without creating new version snapshots
       if (context.action === "update") {
         const docId = context.params?.documentId || context.params?.id || context.params?.where?.documentId;
         if (docId) {
-          const currentRecord =
-            (await strapi.db.query(context.uid).findOne({ where: { documentId: docId } })) ||
-            (await strapi.db.query(context.uid).findOne({ where: { id: docId } }));
+          const currentRecord = await findActiveRecord(context.uid, docId);
 
           if (currentRecord) {
             let recordVuid = currentRecord.vuid || (context.params.data && context.params.data.vuid);
@@ -118,12 +187,7 @@ module.exports = ({ strapi }) => {
       // Intercept publish operation to snapshot previous version & increment version number
       if (context.action === "publish" || context.params?.createVersion) {
         const docId = context.params?.documentId || context.params?.id || context.params?.where?.documentId;
-        let currentRecord = null;
-        if (docId) {
-          currentRecord =
-            (await strapi.db.query(context.uid).findOne({ where: { documentId: docId }, populate: ["createdBy", "updatedBy"] })) ||
-            (await strapi.db.query(context.uid).findOne({ where: { id: docId }, populate: ["createdBy", "updatedBy"] }));
-        }
+        const currentRecord = await findActiveRecord(context.uid, docId, ["createdBy", "updatedBy"]);
 
         if (currentRecord && !context.params?.doNotCreateVersion) {
           let recordVuid = currentRecord.vuid || (context.params.data && context.params.data.vuid);
@@ -219,6 +283,8 @@ module.exports = ({ strapi }) => {
                 }
               }
             }
+            snapshotData.documentId = null;
+            snapshotData.publishedAt = null;
             snapshotData.vuid = recordVuid;
             snapshotData.versionNumber = newSnapshotVer;
             snapshotData.isVisibleInListView = false;
