@@ -43,11 +43,16 @@ module.exports = ({ strapi }) => {
         return await safeNext();
       }
 
-      // Filter read operations so historic snapshots (isVisibleInListView: false) never leak into CM or API reads
+      // Filter read operations so historic snapshots (isVisibleInListView: false or documentId: null) never leak into CM or API reads
       if (["findMany", "findPage", "findOne", "findFirst", "count"].includes(context.action)) {
         if (!context.params?._includeSnapshots) {
           const existingFilters = context.params?.filters;
-          const visibilityFilter = { isVisibleInListView: { $ne: false } };
+          const visibilityFilter = {
+            $and: [
+              { isVisibleInListView: { $ne: false } },
+              { documentId: { $notNull: true } },
+            ],
+          };
           context.params = {
             ...context.params,
             filters: existingFilters
@@ -136,19 +141,17 @@ module.exports = ({ strapi }) => {
         }
         const result = await safeNext();
         if (model.kind === "singleType") {
-          const createdDocId = result?.documentId || result?.entries?.[0]?.documentId;
-          if (createdDocId) {
-            try {
-              await strapi.db.query(context.uid).updateMany({
-                where: {
-                  documentId: { $ne: createdDocId },
-                  isVisibleInListView: true,
-                },
-                data: { isVisibleInListView: false, publishedAt: null },
-              });
-            } catch (stErr) {
-              strapi.log.warn(`[content-versioning singleType sync notice]: ${stErr.message}`);
-            }
+          try {
+            // Ensure any stray snapshot rows (documentId: null) never remain visible in list/single-type queries
+            await strapi.db.query(context.uid).updateMany({
+              where: {
+                documentId: null,
+                isVisibleInListView: true,
+              },
+              data: { isVisibleInListView: false, publishedAt: null },
+            });
+          } catch (stErr) {
+            strapi.log.warn(`[content-versioning singleType sync notice]: ${stErr.message}`);
           }
         }
         return result;
@@ -340,12 +343,13 @@ module.exports = ({ strapi }) => {
           context.params.data.vuid = recordVuid;
           context.params.data.isVisibleInListView = true;
 
-          // Before publish, synchronize nextVer and vuid to the draft row within active lifecycle
+          // Before publish, synchronize nextVer and vuid ONLY on the active draft row (never touch snapshot rows)
           try {
             await strapi.db.query(context.uid).updateMany({
               where: {
-                vuid: recordVuid,
+                documentId: currentRecord.documentId || docId,
                 publishedAt: null,
+                isVisibleInListView: true,
               },
               data: {
                 versionNumber: nextVer,
